@@ -60,14 +60,24 @@ def find_excludes(text: str) -> tuple[list[str], list[tuple[int, int]]]:
     return list(dict.fromkeys(out)), spans
 
 
-def find_wants(text: str, skip: list[tuple[int, int]]) -> list[str]:
+def find_wants(text: str, skip: list[tuple[int, int]], catalog: dict | None = None) -> list[str]:
     """want_keywords 낱말(긴 것부터, 겹치지 않게)을 글에 나온 순서대로."""
     used = [False] * len(text)
     for s, e in skip:
         used[s:e] = [True] * (e - s)
     hits: list[tuple[int, str]] = []
-    for k in sorted(assumptions()["want_keywords"], key=len, reverse=True):
+    keywords = set(assumptions()["want_keywords"])
+    if catalog is not None:
+        keywords.update(word for p in catalog["products"].values()
+                        for word in re.findall(r"[가-힣]{2,}", p["name"])
+                        if not any(k in word for k in assumptions()["want_keywords"]))
+    for k in sorted(keywords, key=lambda word: (-len(word), word)):
         for m in re.finditer(re.escape(k), text):
+            if k not in assumptions()["want_keywords"] and (
+                (m.start() > 0 and used[m.start() - 1])
+                or (m.end() < len(text) and used[m.end()])
+            ):
+                continue
             if not any(used[m.start():m.end()]):
                 used[m.start():m.end()] = [True] * (m.end() - m.start())
                 hits.append((m.start(), k))
@@ -96,7 +106,8 @@ def tags_for(word: str, catalog: dict) -> list[str]:
     if word in kw:
         return list(kw[word])
     all_tags = {t for p in catalog["products"].values() for t in p.get("tags", [])}
-    return [word] if word in all_tags else []
+    named = any(word in p["name"] for p in catalog["products"].values())
+    return [word] if word in all_tags or named else []
 
 
 def _number_said(n: int, text: str) -> bool:
@@ -123,7 +134,7 @@ def run(ctx: dict, llm=None) -> AgentResult:
     if budget is not None:
         src["budget"] = "rule"
     excludes, ex_spans = find_excludes(text)
-    wants = [w for w in find_wants(text, ex_spans) if w not in excludes]
+    wants = [w for w in find_wants(text, ex_spans, catalog) if w not in excludes]
     if wants:
         src["wants"] = "rule"
     if excludes:
@@ -165,7 +176,7 @@ def run(ctx: dict, llm=None) -> AgentResult:
                 continue
             for w in out.get(key) or []:
                 w = str(w).strip()
-                if w and squash(w) in low and tags_for(w, catalog) and w not in wants + excludes:
+                if w and squash(w) in low and w not in wants + excludes:
                     current.append(w)
                     src[key] = "llm"
                 elif w:

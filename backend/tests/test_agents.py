@@ -55,9 +55,9 @@ def test_intake_llm_value_accepted_with_llm_evidence():
     res = intake.run({"message": "고등어 먹을래"}, MockProvider(reply_fn=lambda s, u, sc: {
         "people": 0, "budget": 0, "wants": [], "excludes": [], "destination": "", "when": ""}))
     assert res.data["conditions"]["wants"] == ["고등어"]
-    res = intake.run({"message": "구이 먹을래"}, MockProvider(reply_fn=lambda s, u, sc: {
-        "people": 0, "budget": 0, "wants": ["구이"], "excludes": [], "destination": "", "when": ""}))
-    assert res.data["conditions"]["wants"] == ["구이"] and res.data["sources"]["wants"] == "llm"
+    res = intake.run({"message": "미등록음식 먹을래"}, MockProvider(reply_fn=lambda s, u, sc: {
+        "people": 0, "budget": 0, "wants": ["미등록음식"], "excludes": [], "destination": "", "when": ""}))
+    assert res.data["conditions"]["wants"] == ["미등록음식"] and res.data["sources"]["wants"] == "llm"
     want_claim = next(c for c in res.claims if c.text.startswith("원하는 메뉴"))
     assert any(e.kind == "llm" and e.label == "말에서 추출(확인 필요)" for e in want_claim.evidence)
 
@@ -149,3 +149,26 @@ def test_concierge_topics():
     assert res.data["topics"] == [] and res.claims[0].level == "question"
     res = concierge.run(ctx_at("12:00", message="그거 아직 있나요?"), MockProvider(reply_fn=lambda s, u, sc: {"topic": "soldout"}))
     assert res.data["topics"] == ["soldout"]
+
+
+def test_pizza_request_matches_product_name_without_tag_or_llm():
+    run = run_flow("plan_order", ctx_at("18:00", message="피자 2명 3만원"), llm=None)
+    cond = agent(run, "intake").data["conditions"]
+    assert cond["wants"] == ["피자"]
+    assert cond["people"] == 2 and cond["budget"] == 30000
+    cur = agent(run, "curator").data
+    assert cur["proposal"] == [{"product_id": "p-14", "qty": 1}]
+    assert cur["unmet"] == []
+    from app.tools.calc import quote
+    assert quote(cur["proposal"], seed_catalog(), "tapdong")["total"] <= 30000
+
+
+def test_unlisted_food_from_llm_is_preserved_without_unrelated_substitution():
+    mock = MockProvider(reply_fn=lambda s, u, sc: {
+        "people": 0, "budget": 0, "wants": ["미등록음식"], "excludes": [], "destination": "", "when": ""})
+    result = intake.run({"message": "미등록음식 2명 3만원"}, mock)
+    assert result.data["conditions"]["wants"] == ["미등록음식"]
+    from app.agents.order import curator
+    cur = curator.run(ctx_at("18:00", message="미등록음식 2명 3만원", conditions=result.data["conditions"]))
+    assert cur.data["proposal"] == []
+    assert cur.data["unmet"] == ["미등록음식"]

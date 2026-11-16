@@ -75,7 +75,9 @@ def run(ctx: dict, llm=None) -> AgentResult:
     closed: list[tuple[str, str]] = []      # (want, 가장 빨리 여는 시각)
     for want in wants:
         tags = want_tags.get(want) or [want]
-        ranked = [p for p in products.values() if usable(p) and set(p.get("tags", [])) & set(tags)]
+        name_fallback = not any(set(p.get("tags", [])) & set(tags) for p in products.values())
+        ranked = [p for p in products.values() if usable(p) and (set(p.get("tags", [])) & set(tags)
+                                                   or (name_fallback and want in p["name"]))]
         ranked.sort(key=lambda p: (-_score(p, stores[p["store_id"]], tags, tokens), p["price"] * math.ceil(people / max(1, p["serves"])), p["id"]))
         if not ranked:
             unmet.append(want)
